@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../prisma.service';
@@ -9,65 +9,58 @@ export class AuthService {
 
   // ---------------- REGISTER ----------------
   async register(name: string, email: string, password: string) {
-    // check if email already exists
+
     const existing = await this.prisma.user.findUnique({
       where: { email },
     });
 
     if (existing) {
-      throw new ConflictException('Email already registered');
+      throw new BadRequestException('Email already exists');
     }
 
-    // hash password
-    const hash = await bcrypt.hash(password, 10);
+    // 🔐 HASH PASSWORD
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await this.prisma.user.create({
       data: {
         name,
         email,
-        passwordHash: hash,
+        passwordHash: hashedPassword,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        createdAt: true,
       },
     });
 
-    // never return password hash
-    return {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      createdAt: user.createdAt,
-    };
+    return user;
   }
 
   // ---------------- LOGIN ----------------
   async login(email: string, password: string) {
+
     const user = await this.prisma.user.findUnique({
       where: { email },
     });
 
-    if (!user) {
-      throw new UnauthorizedException('User not found');
+    if (!user || !user.passwordHash) {
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
 
     if (!valid) {
-      throw new UnauthorizedException('Invalid password');
+      throw new UnauthorizedException('Invalid credentials');
     }
 
-    // create JWT token (7 days)
     const token = jwt.sign(
       { sub: user.id },
-      process.env.JWT_SECRET as string,
-      { expiresIn: '7d' },
+      process.env.JWT_SECRET!,
+      { expiresIn: '7d' }
     );
 
-    return {
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-      },
-    };
+    return { access_token: token };
   }
 }
